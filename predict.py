@@ -78,9 +78,8 @@ y_density = df["Density"]
 y_sound = df["Sound_Velocity"]
 
 # ---------------------------------------------------------
-# 2. Define Models and Validation Scheme
+# 2. Validation Scheme and Model Pipelines
 # ---------------------------------------------------------
-# KFold guarantees each sample is in the test set exactly once for cross_val_predict
 cv = KFold(n_splits=5, shuffle=True, random_state=42)
 
 models = {
@@ -97,13 +96,12 @@ def evaluate_models(X, y, target_name):
     print(f"\n=================== Performance Metrics: {target_name} ===================")
     results = {}
     for name, model in models.items():
-        # Out-of-fold predictions
         y_pred = cross_val_predict(model, X, y, cv=cv)
-        
+
         r2 = r2_score(y, y_pred)
         rmse = np.sqrt(mean_squared_error(y, y_pred))
         mae = mean_absolute_error(y, y_pred)
-        
+
         results[name] = {"y_pred": y_pred, "R2": r2, "RMSE": rmse, "MAE": mae}
         print(f"{name:25s} | R²: {r2:.5f} | RMSE: {rmse:.6f} | MAE: {mae:.6f}")
     return results
@@ -112,7 +110,7 @@ results_density = evaluate_models(X, y_density, "Density (g/cm³)")
 results_sound = evaluate_models(X, y_sound, "Sound Velocity (m/s)")
 
 # ---------------------------------------------------------
-# 4. Plotting Results (1:1 Experimental vs Predicted & Residuals)
+# 4. Plotting Function (Parity Plots & Residuals)
 # ---------------------------------------------------------
 def plot_performance(y_actual, results, target_name, unit):
     best_model_name = "Polynomial (Degree 2)"
@@ -121,7 +119,7 @@ def plot_performance(y_actual, results, target_name, unit):
     residuals = y_actual - y_pred
 
     fig, axes = plt.subplots(1, 2, figsize=(13, 5))
-    
+
     # Plot 1: Experimental vs Predicted (1:1 Line)
     axes[0].scatter(y_actual, y_pred, color='navy', alpha=0.7, edgecolors='k', label='CV Predictions')
     min_val, max_val = min(y_actual.min(), y_pred.min()), max(y_actual.max(), y_pred.max())
@@ -131,8 +129,7 @@ def plot_performance(y_actual, results, target_name, unit):
     axes[0].set_title(f'Experimental vs Predicted ({target_name})\nModel: {best_model_name}', fontsize=12)
     axes[0].legend()
     axes[0].grid(True, linestyle=':', alpha=0.6)
-    
-    # Annotate metrics on plot
+
     textstr = f"$R^2$: {res['R2']:.5f}\nRMSE: {res['RMSE']:.5f}\nMAE: {res['MAE']:.5f}"
     axes[0].text(0.05, 0.82, textstr, transform=axes[0].transAxes, fontsize=10,
                  verticalalignment='top', bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
@@ -148,6 +145,61 @@ def plot_performance(y_actual, results, target_name, unit):
     plt.tight_layout()
     plt.show()
 
-# Generate plots for both target variables
+# Generate plots
 plot_performance(y_density, results_density, "Density", "g/cm³")
 plot_performance(y_sound, results_sound, "Sound Velocity", "m/s")
+
+# ---------------------------------------------------------
+# 5. Fit Final Production Models (Full Dataset)
+# ---------------------------------------------------------
+final_density_model = Pipeline([
+    ("poly", PolynomialFeatures(degree=2)),
+    ("reg", LinearRegression())
+])
+final_density_model.fit(X, y_density)
+
+final_sound_model = Pipeline([
+    ("poly", PolynomialFeatures(degree=2)),
+    ("reg", LinearRegression())
+])
+final_sound_model.fit(X, y_sound)
+
+# ---------------------------------------------------------
+# 6. User Prediction Function with Validation
+# ---------------------------------------------------------
+def predict_properties(temperature_k, molality_mol_kg):
+    T_min, T_max = 293.15, 313.15
+    m_min, m_max = 0.0, 0.50
+
+    # Boundary warning for non-physical polynomial extrapolation
+    if not (T_min <= temperature_k <= T_max) or not (m_min <= molality_mol_kg <= m_max):
+        print(f"\n⚠️ WARNING: Input (T={temperature_k} K, m={molality_mol_kg}) is outside experimental bounds!")
+        print(f"Valid domain: Temperature [{T_min}, {T_max}] K, Molality [{m_min}, {m_max}] mol/kg.")
+        print("Polynomial predictions outside this range may yield non-physical results.\n")
+
+    input_data = pd.DataFrame([[temperature_k, molality_mol_kg]], columns=["Temperature", "Molality"])
+
+    pred_density = final_density_model.predict(input_data)[0]
+    pred_sound = final_sound_model.predict(input_data)[0]
+
+    return pred_density, pred_sound
+
+# ---------------------------------------------------------
+# 7. Dynamic User Input
+# ---------------------------------------------------------
+print("\n--- Enter Custom Experimental Conditions ---")
+try:
+    user_temp = float(input("Enter Temperature in Kelvin (e.g., 298.15): "))
+    user_mol = float(input("Enter Molality in mol/kg (e.g., 0.20534): "))
+
+    pred_d, pred_u = predict_properties(user_temp, user_mol)
+
+    print(f"\n--- Prediction Results ---")
+    print(f"Temperature             : {user_temp:.2f} K")
+    print(f"Molality                : {user_mol:.5f} mol/kg")
+    print(f"--------------------------")
+    print(f"Predicted Density       : {pred_d:.4f} g/cm³")
+    print(f"Predicted Sound Velocity: {pred_u:.2f} m/s")
+
+except ValueError:
+    print("Invalid input! Please enter numerical values.")
